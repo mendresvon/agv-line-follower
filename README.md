@@ -11,7 +11,7 @@ Demo: https://youtu.be/9l_MDNHqrtk
 - Two DC drive motors with wheels, plus a ball caster
 - 5-channel analog IR reflectance sensor array on A0 to A4 (left to right, seen from behind)
 - HC-SR04 ultrasonic sensor, facing forward (Trig D4, Echo D2; used by `line_follower_v2` only)
-- Battery pack for the motors and board
+- Two 18650 Li-ion cells (3.7 V, 2200 mAh) for the motors and board
 
 ## Libraries
 
