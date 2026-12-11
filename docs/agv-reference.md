@@ -7,7 +7,7 @@
 - The [underside photo](agv-underside.jpg) shows the sensor board, drive wheels, and caster.
 - Viewed from behind the car facing forward, the sketch expects Uno A0 through A4 from left to right. The user reported that the sensor board pin marked A5 connects to Uno A0.
 - The sketch uses Uno D10/D11 for the left motor and D6/D9 for the right motor. The L298N ENA and ENB jumpers stay installed because the sketch sends PWM to the inputs. The reported motor leads are left red to OUT3 and black to OUT4, and right red to OUT2 and black to OUT1.
-- On reset, wait 2 seconds, sweep every sensor across both the white line and the dark mat for 8 seconds at normal driving height, then put the middle sensor over the line during the final 2 seconds. Serial Monitor runs at 9600 baud. Calibrated white readings are low. A centered line position is near 2000.
+- On reset, wait 2 seconds, then sweep every sensor across both the white line and the dark mat for 8 seconds at normal driving height. v2 starts on its own once the line is centered under the bar. Serial Monitor runs at 9600 baud. Calibrated white readings are low. In v2 the line error runs from -1 (left) to +1 (right), with 0 centered (v1 used a position near 2000).
 
 ## Track requirements and driving history
 
@@ -23,19 +23,11 @@
 - 2026-12-10: v2 gained the new-track logic: box junction (a wide line before the box locks a spin toward `junctionSide`, the exit branch on that side triggers an arc, a wide line after the box is the finish), sharp-corner split cue for the zigzag (the patch farther from the followed one gives the turn side; a wide line soon after a split is treated as the corner, not a bar), and stop-on-dead-end. **Simulation only, not physically tested:** host simulator with estimated track geometry (tile about 35 cm), randomized motor, sensor and placement parameters. Nominal runs pass in both directions; 281/300 pass in a realistic randomized sweep and 188/200 in a harsher one. Remaining simulated failures: box entry missed at steep angles, occasional false finish or stop at zigzag vertices. Compiles for the Uno (36% flash, 16% RAM).
 - Physical test on 2026-12-10, v2 on the new track: with kp 60 and kd 4 the car wobbled after turns, so kd went to 12. With kd 12 it sometimes finished, and sometimes overshot the first box corners and got lost. Then straightSpeed went to 40 (was 55) and maxForward to 65 (was 80), and a restart without recalibration was added (stop, place the car centered on the line, it starts after 1 s). With that version, it finished the course after a restart. Box and zigzag reliability over several runs is not yet known.
 - 2026-12-10, obstacle bypass added to v2 (senior's request; reversing comes later). Sensor: HC-SR04 facing forward, Trig D4, Echo D2 (interrupt pin, so the 5 ms loop never waits). Logic: 2 pings under `obstacleCm` (20) while following, then stop `avoidStopMs`, spin toward `avoidSide` (+1 = right) until 2 pings read over `clearCm` (35) plus `avoidExtraMs`, then arc back (`arcInner`/`arcOuter`) until the center line sensor finds the line after first losing the old one. Seeing the obstacle again during the arc turns out further. Log letters H (halt), T (turn out), A (arc), plus distance in cm. **Not physically tested.** The simulator has no obstacle model; with no obstacle it scores the same as before the change (261/300, same seed). Compiles at 41% flash.
-- Saved copy of the working v2 (before the obstacle bypass, finishes about 90% of runs): `../line_follower_v2_working/line_follower_v2_working.ino`. Upload it to go back.
+- Saved copy of the working v2 (before the obstacle bypass, completes the full course on the physical track): `../line_follower_v2_working/line_follower_v2_working.ino`. Upload it to go back.
 - Obstacles will be big, like a box. The bypass does not measure size: it hugs the box (each time the arc turns into it, the sensor sees it and the car turns out again), then meets the line beyond it, possibly nearly square. The rejoin is handled like a 90° corner: `lastSide` locked to `avoidSide` and the wide-line check (box edge, finish) off until the car settles or a search reacquires the line. Bypass timeout raised to 15 s. Still not physically tested.
 
 ## Diagnosing the next run
 
-- On a stop or overshoot, capture the five sensor values, line position, line visibility, and mode around the failure. Check whether it occurs during forward advance, during the pivot, or after normal following resumes.
-- A uniform reading across the five sensors can fail the contrast check. In the current sketch, losing the line in Follow starts a pivot if there is a recent turn cue. Otherwise it stops. Check the logged readings before attributing a physical stop to this path.
-- Use [the sketch](../agv_line_follower/agv_line_follower.ino) for current controller settings. Use the last successful floor test as the baseline when tuning.
-
-## Source threads
-
-- [Fix 90-Degree Turns and Curves](t3-thread://v2/22ea0b24-95b6-4a3e-9c2b-c660a1350fad/341c5202-32e5-47f9-bae8-1d5a19c1dee4)
-- [Zigzag Track Preemptive Preparation](t3-thread://v2/22ea0b24-95b6-4a3e-9c2b-c660a1350fad/1d407a2b-3a66-4c5a-b5a7-a4329b265bd0)
-- [Restore Robot Speeds](t3-thread://v2/22ea0b24-95b6-4a3e-9c2b-c660a1350fad/import:codex:01a21865-eba2-7232-92c4-f209ce7db0be)
-- [Check sensor 5V connection](t3-thread://v2/22ea0b24-95b6-4a3e-9c2b-c660a1350fad/import:codex:01a21338-7bed-7491-980a-9a6db793e0cb)
-- [Identify key project pieces](t3-thread://v2/22ea0b24-95b6-4a3e-9c2b-c660a1350fad/import:codex:01a21334-d040-7e50-b316-e33a681032e7)
+- On a stop or overshoot, capture the five sensor values, error, mode letter, and box state from the serial log around the failure. Check whether it happens while following, during a search spin, while branching out of the box, or right after a restart.
+- A uniform reading across the five sensors can fail the contrast check and count as a lost line. In v2, losing the line off-center starts a search toward the last side (or the split or locked side). Losing it while centered coasts for 250 ms, then stops. Check the logged readings before attributing a physical stop to this path.
+- Use [the working v2 sketch](../line_follower_v2_working/line_follower_v2_working.ino) for current controller settings. Use the last successful floor test as the baseline when tuning.

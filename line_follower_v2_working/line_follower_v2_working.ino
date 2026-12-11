@@ -1,4 +1,4 @@
-// SAVED WORKING VERSION (2026-12-10): line_follower_v2 before the obstacle bypass. Finishes the course about 90% of the time. Do not edit.
+// SAVED WORKING VERSION (2026-12-10): line_follower_v2 before the obstacle bypass. Completes the full course on the physical track. Do not edit.
 //
 // Idea: steer a little all the time, in proportion to how far off the line is,
 // instead of switching between "follow", "advance" and "pivot" modes.
