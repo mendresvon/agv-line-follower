@@ -1,4 +1,4 @@
-// Line follower v2: a from-scratch rewrite of sketch_nov5a.
+// WORKING VERSION (2026-12-17): line_follower_v2_working plus a box count. Completes the two-box course on the physical track.
 //
 // Idea: steer a little all the time, in proportion to how far off the line is,
 // instead of switching between "follow", "advance" and "pivot" modes.
@@ -16,10 +16,8 @@
 //   6. The box (a rectangle the line splits around) is a junction. Where the
 //      line splits, the car always takes the junctionSide branch, follows that
 //      side of the box, and leaves by the first branch on the same side.
-//      After the box, a line that crosses all five sensors is the finish bar.
-//   7. An obstacle on the line (HC-SR04 ultrasonic sensor): stop, spin toward
-//      avoidSide until the sensor sees past it, then arc back the other way
-//      until the line sensors find the line beyond it, and follow on.
+//      The car counts boxes: a line across all five sensors is the next box until
+//      boxCount boxes are done. After the last box it is the finish bar.
 
 #include <QTRSensors.h>
 
@@ -40,11 +38,6 @@ struct Motor
 // Same wiring as sketch_nov5a. Keep both L298N enable jumpers installed.
 const Motor leftMotor = {10, 11, true};
 const Motor rightMotor = {6, 9, true};
-
-// HC-SR04 facing forward: VCC to 5V, GND to GND, Trig to D4, Echo to D2.
-// Echo must be on D2 or D3 (interrupt pins) so the loop never waits for it.
-const uint8_t trigPin = 4;
-const uint8_t echoPin = 2;
 
 // ---------------------------------------------------------------- Settings --
 // Speeds are in "PWM above stall": 0 means the wheel just starts to turn.
@@ -73,24 +66,11 @@ const uint8_t boxNarrowFrames = 30;       // Narrow-line readings after the box 
 
 // Box junction. +1 takes the right branch, -1 the left.
 const int junctionSide = 1;
+const uint8_t boxCount = 2;              // Boxes on the track. A wide line after the last one is the finish.
 const unsigned long wideWindowMs = 60;   // All five sensors white within this time = wide line.
 const float branchSpeed = 25;            // Outer wheel speed while turning into the exit branch.
 const unsigned long branchLimitMs = 2000;
 const uint8_t branchSamples = 2;         // Readings in a row that confirm the exit branch.
-
-// Obstacle bypass. +1 goes around on the right, -1 on the left.
-const int avoidSide = 1;
-const uint16_t obstacleCm = 20;          // Closer than this while following: obstacle.
-const uint16_t clearCm = 35;             // Farther than this while turning out: path is clear.
-const uint8_t obstacleReadings = 2;      // Pings in a row that confirm (or clear) an obstacle.
-const unsigned long pingMs = 60;         // Time between pings (the HC-SR04 needs 60 ms).
-const unsigned long avoidStopMs = 400;   // Hold still before going around.
-const float avoidTurnSpeed = 20;         // Spin speed while turning away from the obstacle.
-const unsigned long avoidExtraMs = 250;  // Keep turning this long after the path looks clear.
-const float arcInner = 12;               // Arc back toward the line: inner wheel speed.
-const float arcOuter = 35;               // Outer wheel speed. Closer to arcInner = wider arc.
-const uint8_t lineGoneFrames = 20;       // Dark readings before a line counts as the far side.
-const unsigned long avoidLimitMs = 15000; // Give up and stop if the bypass takes longer.
 
 const uint16_t minLineStrength = 300; // Brightest sensor must reach this (0..1000).
 const uint16_t minContrast = 250;     // Brightest minus darkest sensor.
@@ -100,7 +80,7 @@ const uint16_t whiteLevel = 500;      // Calibrated reading below this counts as
 const unsigned long loopPeriodUs = 5000;
 // ------------------------------------------------------------------------------
 
-enum Mode { Waiting, Following, Coasting, Searching, Branching, Stopped, Finished, Halting, TurningOut, Arcing };
+enum Mode { Waiting, Following, Coasting, Searching, Branching, Stopped, Finished };
 enum BoxState { BeforeBox, EnteringBox, InBox, AfterBox };
 
 const uint8_t allSensors = (1 << sensorCount) - 1;
@@ -260,68 +240,10 @@ bool readLine(float &error, uint8_t &whiteMask)
   return true;
 }
 
-volatile unsigned long echoRise = 0;
-volatile unsigned long echoWidth = 0;
-volatile bool echoReady = false;
-
-// Times the echo pulse in the background.
-void echoChange()
-{
-  if (digitalRead(echoPin) == HIGH)
-  {
-    echoRise = micros();
-  }
-  else
-  {
-    echoWidth = micros() - echoRise;
-    echoReady = true;
-  }
-}
-
-const uint16_t noEchoCm = 999;
-
-// Sends a ping every pingMs. Returns true when a new distance is ready.
-// No echo (nothing in range, or the sensor unplugged) reads as noEchoCm.
-bool readDistance(unsigned long now, uint16_t &cm)
-{
-  static unsigned long lastPing = 0;
-  static bool waiting = false;
-  bool ready = false;
-  if (echoReady)
-  {
-    noInterrupts();
-    const unsigned long width = echoWidth;
-    echoReady = false;
-    interrupts();
-    cm = width / 58 < noEchoCm ? width / 58 : noEchoCm;
-    waiting = false;
-    ready = true;
-  }
-  if (now - lastPing >= pingMs)
-  {
-    if (waiting)
-    {
-      cm = noEchoCm;
-      ready = true;
-    }
-    digitalWrite(trigPin, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(trigPin, LOW);
-    lastPing = now;
-    waiting = true;
-  }
-  return ready;
-}
-
 void setup()
 {
   setupMotor(leftMotor);
   setupMotor(rightMotor);
-  pinMode(trigPin, OUTPUT);
-  digitalWrite(trigPin, LOW);
-  // Pull-up: an unplugged sensor reads as "no echo", not as noise.
-  pinMode(echoPin, INPUT_PULLUP);
-  attachInterrupt(digitalPinToInterrupt(echoPin), echoChange, CHANGE);
   Serial.begin(9600);
 
   qtr.setTypeAnalog();
@@ -337,7 +259,7 @@ void setup()
     delay(10);
   }
   Serial.println(F("Done. Center the line under the car. Starts when centered."));
-  Serial.println(F("A0 A1 A2 A3 A4 | error | mode box | cm"));
+  Serial.println(F("A0 A1 A2 A3 A4 | error | mode box boxesDone"));
 }
 
 void loop()
@@ -361,6 +283,7 @@ void loop()
   static bool sideLocked = false;
   static uint8_t centeredCount = 0;
   static BoxState box = BeforeBox;
+  static uint8_t boxesDone = 0;
   static unsigned long whiteTime[sensorCount] = {0};
   static uint8_t branchCount = 0;
   static uint8_t narrowFrames = 0;
@@ -372,30 +295,10 @@ void loop()
   static uint8_t splitFrames = 0;
   static uint8_t jumpFrames = 0;
   static uint8_t settledFrames = 0;
-  static uint16_t distanceCm = noEchoCm;
-  static uint8_t nearCount = 0;
-  static uint8_t farCount = 0;
-  static unsigned long avoidStart = 0;
-  static unsigned long clearTime = 0;
-  static uint8_t darkFrames = 0;
-  static bool rejoining = false;
 
   float error = 0;
   uint8_t white = 0;
   const bool visible = readLine(error, white);
-
-  // Obstacle distance: count pings in a row that are near, and far.
-  if (readDistance(now, distanceCm))
-  {
-    nearCount = distanceCm > 0 && distanceCm < obstacleCm ? min(nearCount + 1, 250) : 0;
-    farCount = distanceCm > clearCm ? min(farCount + 1, 250) : 0;
-  }
-  // While going around: the line sensors must leave the old line (dark for a
-  // moment) before a line counts as the far side. Kept once reached.
-  if ((mode == TurningOut || mode == Arcing) && darkFrames < lineGoneFrames)
-  {
-    darkFrames = visible ? 0 : darkFrames + 1;
-  }
 
   // A wide line: every sensor saw white within a short window, and at least
   // three see it now. This is the box edge before the box, the finish bar after.
@@ -453,14 +356,7 @@ void loop()
   // after its split appears. A crossing bar met at an angle looks wide almost
   // as soon as its split appears.
   const bool cornerSplit = splitTime != 0 && now - splitTime <= splitVetoMs && now - splitStart > barSplitMs;
-  // Crossing the line square after an obstacle is not a box edge or finish bar.
-  wide = wide && countBits(white) >= 3 && !cornerSplit && !rejoining;
-  // Rejoined: lined up once the car settles on the line.
-  if (rejoining && settledFrames >= settleFrames)
-  {
-    rejoining = false;
-    sideLocked = false;
-  }
+  wide = wide && countBits(white) >= 3 && !cornerSplit;
 
   // Where the line was in the last frame it was seen. Lost while centered
   // means a gap or the end of the line, not a turn. Only while following, so
@@ -485,9 +381,9 @@ void loop()
       derivative = 0;
       centeredCount = 0;
       box = BeforeBox;
+      boxesDone = 0;
       lastSide = 0;
       sideLocked = false;
-      rejoining = false;
       splitSide = 0;
       splitTime = 0;
       splitStart = 0;
@@ -527,64 +423,6 @@ void loop()
       mode = Stopped;
     }
   }
-  else if (mode == Following && nearCount >= obstacleReadings)
-  {
-    // Obstacle ahead: stop first.
-    mode = Halting;
-    modeStart = now;
-    avoidStart = now;
-    splitSide = 0;
-  }
-  else if ((mode == Halting || mode == TurningOut || mode == Arcing) && now - avoidStart >= avoidLimitMs)
-  {
-    mode = Stopped;
-  }
-  else if (mode == Halting && now - modeStart >= avoidStopMs)
-  {
-    mode = TurningOut;
-    modeStart = now;
-    clearTime = 0;
-    darkFrames = 0;
-  }
-  else if (mode == TurningOut)
-  {
-    // Spin away until the sensor sees past the obstacle, then a little more
-    // so the side of the car clears it too.
-    if (clearTime == 0 && farCount >= obstacleReadings)
-    {
-      clearTime = now;
-    }
-    if (clearTime != 0 && now - clearTime >= avoidExtraMs)
-    {
-      mode = Arcing;
-      modeStart = now;
-      nearCount = 0;
-    }
-  }
-  else if (mode == Arcing && nearCount >= obstacleReadings)
-  {
-    // Curving into the obstacle again: turn out further.
-    mode = TurningOut;
-    modeStart = now;
-    clearTime = 0;
-  }
-  else if (mode == Arcing && darkFrames >= lineGoneFrames && visible && (white & centerSensor))
-  {
-    // The line beyond the obstacle. Around a big box the car can meet it
-    // almost square, so this works like a 90 degree corner: follow on, and
-    // if the line slips away, spin toward avoidSide to line up with it.
-    mode = Following;
-    modeStart = now;
-    lastError = error;
-    derivative = 0;
-    lastSide = avoidSide;
-    sideLocked = true;
-    rejoining = true;
-    splitSide = 0;
-    splitTime = 0;
-    splitFrames = 0;
-    settledFrames = 0;
-  }
   else if (mode == Following && wide && box == BeforeBox)
   {
     // Box edge: the line splits both ways. Cross it, then spin toward junctionSide.
@@ -607,11 +445,6 @@ void loop()
     if (box == EnteringBox)
     {
       box = InBox;
-      sideLocked = false;
-    }
-    if (rejoining)
-    {
-      rejoining = false;
       sideLocked = false;
     }
   }
@@ -655,7 +488,8 @@ void loop()
       modeStart = now;
       splitSide = 0;
       centerCleared = false;
-      box = AfterBox;
+      boxesDone++;
+      box = boxesDone < boxCount ? BeforeBox : AfterBox;
       branchCount = 0;
     }
   }
@@ -667,7 +501,7 @@ void loop()
   // side): once it follows a single narrow line for a moment, it is inside.
   if (mode == Following && box == EnteringBox)
   {
-    narrowFrames = runs == 1 && countBits(white) <= 2 ? narrowFrames + 1 : 0;
+    narrowFrames = runs == 1 && countBits(white) <= 2 && error * junctionSide > -sideError ? narrowFrames + 1 : 0;
     if (narrowFrames >= boxNarrowFrames)
     {
       box = InBox;
@@ -680,6 +514,10 @@ void loop()
     narrowFrames = 0;
   }
 
+  // Meeting the box edge at an angle can leave the line on the wrong side.
+  // Drive straight across it instead of following that side of the box.
+  const bool wrongSide = box == EnteringBox && error * junctionSide < -sideError;
+
   // ---- Motor output ----
   switch (mode)
   {
@@ -689,7 +527,7 @@ void loop()
       lastError = error;
       derivative += (rawDerivative - derivative) * (dt / (derivativeTau + dt));
 
-      const float steer = kp * error + kd * derivative;
+      const float steer = wrongSide ? 0 : kp * error + kd * derivative;
       const float slowdown = min(fabs(error) / slowdownError, 1.0f);
       float base = straightSpeed - (straightSpeed - curveSpeed) * slowdown;
       if (splitSide != 0)
@@ -729,24 +567,6 @@ void loop()
         drive(rightMotor, branchSpeed);
       }
       break;
-    case Halting:
-      brake(leftMotor);
-      brake(rightMotor);
-      break;
-    case TurningOut:
-      driveBoth(avoidSide * avoidTurnSpeed, -avoidSide * avoidTurnSpeed);
-      break;
-    case Arcing:
-      // Curve back toward the line, away from avoidSide.
-      if (avoidSide > 0)
-      {
-        driveBoth(arcInner, arcOuter);
-      }
-      else
-      {
-        driveBoth(arcOuter, arcInner);
-      }
-      break;
     default:
       driveBoth(0, 0);
       break;
@@ -772,10 +592,10 @@ void loop()
       Serial.print('-');
     }
     Serial.print(F(" | "));
-    static const char modeLetters[] = {'W', 'F', 'C', 'S', 'B', 'X', 'E', 'H', 'T', 'A'};
+    static const char modeLetters[] = {'W', 'F', 'C', 'S', 'B', 'X', 'E'};
     Serial.print(modeLetters[mode]);
     Serial.print(static_cast<int>(box));
-    Serial.print(F(" | "));
-    Serial.println(distanceCm);
+    Serial.print(' ');
+    Serial.println(boxesDone);
   }
 }

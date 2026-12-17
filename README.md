@@ -34,7 +34,7 @@ The car follows a white line on a dark mat. The sensor bar sits about 5 cm ahead
 | `Stopped` | Search, coast, or branch timed out |
 | `Finished` | Finish bar crossed |
 
-A separate `BoxState` (`BeforeBox`, `EnteringBox`, `InBox`, `AfterBox`) tracks progress through the course. A wide line before the box is the box edge: the car crosses it and spins toward `junctionSide` (right). Inside the box, a patch at the outer sensor on that side is the exit branch, which triggers `Branching`. A wide line after the box is the finish bar.
+A separate `BoxState` (`BeforeBox`, `EnteringBox`, `InBox`, `AfterBox`) tracks progress through the course. A wide line before the box is the box edge: the car crosses it and spins toward `junctionSide` (right). Inside the box, a patch at the outer sensor on that side is the exit branch, which triggers `Branching`. A wide line after the box is the finish bar. v3 counts boxes: a wide line starts the next box until `boxCount` (2) boxes are done, and only then means the finish. If the car meets a box edge at an angle, v3 drives straight across it instead of following the wrong side.
 
 Zigzag vertices are the hard case. Near a sharp corner, the next leg often shows beside the current one as a second white patch. The firmware tracks which patch it is following, and the patch farther from it gives the turn side (`splitSide`). A wide reading shortly after a split is treated as the corner, not a bar (`cornerSplit`), so a corner seen from the side is not mistaken for the finish bar.
 
@@ -46,7 +46,7 @@ After `Stopped` or `Finished`, putting the car back centered on the line for 1 s
 
 **Curve slowdown.** Base speed falls linearly from `straightSpeed` to `curveSpeed` as `|error|` grows to `slowdownError`, and drops straight to `curveSpeed` once a sharp-corner split is seen.
 
-**Line-loss recovery.** While following, the firmware records which side the line was last on (`|error| > 0.3`). If the line disappears, a split cue or locked side (box, obstacle rejoin) overrides that, and the car spins toward it. This is how 90° turns work: the bar overshoots the corner, the line drops out on the turn side, and the spin brings it back.
+**Line-loss recovery.** While following, the firmware records which side the line was last on (`|error| > 0.3`). If the line disappears, a split cue or locked side (box) overrides that, and the car spins toward it. This is how 90° turns work: the bar overshoots the corner, the line drops out on the turn side, and the spin brings it back.
 
 **Tuning history.** `kd` went from 4 to 12 after the car wobbled out of turns on the physical track. `straightSpeed` dropped from 55 to 40 and `maxForward` from 80 to 65 after overshoots at the box corners.
 
@@ -65,13 +65,11 @@ After `Stopped` or `Finished`, putting the car back centered on the line for 1 s
 
 | Folder | What it is |
 | :--- | :--- |
-| `line_follower_v2_working/` | v2 baseline. Completes the full course on the physical track (see the demo video). Frozen. |
-| `line_follower_v2/` | v2 plus HC-SR04 obstacle bypass. Same line-following code; adds `Halting`, `TurningOut`, and `Arcing`. Compiles, not yet tested on the floor. |
-| `agv_line_follower/` | Earlier v1: thresholded position, unfiltered PD, `delay(10)` loop, and a 4-state FSM (`Follow`, `Advance`, `Pivot`, `Stopped`). Kept for reference. |
+| `line_follower_v3/` | The working version. Completes the two-box course on the physical track. |
 
-v2 was a rewrite rather than a fix. v1 switched between following and a scripted advance-then-pivot at corners, and at sharp zigzag vertices it sometimes passed, sometimes U-turned, and sometimes stopped. v2 steers continuously and lets line loss drive recovery.
+The line following was rewritten once. The first version switched between following and a scripted advance-then-pivot at corners, and at sharp zigzag vertices it sometimes passed, sometimes U-turned, and sometimes stopped. The current design steers continuously and lets line loss drive recovery. v3 then added the box count. Earlier sketches are in the git history.
 
-**Obstacle bypass (`line_follower_v2/`).** The HC-SR04 echo is timed by a `CHANGE` interrupt on D2, so the 5 ms loop never blocks on a ping. Echo uses `INPUT_PULLUP`, so an unplugged sensor reads as "no echo" (999 cm) instead of noise. Two pings under 20 cm while following trigger: brake, spin right until two pings read over 35 cm, then arc left until the center sensor finds the line beyond the obstacle. The rejoin is handled like a 90° corner. The whole bypass gives up after 15 s.
+**Obstacle avoidance (in progress).** The car will use a front HC-SR04 to stop before a box on the line, drive around it, and rejoin the line behind it. Early attempts did not work on the physical track, so this is not in the repo yet.
 
 ## Hardware & pinout
 
@@ -87,17 +85,15 @@ v2 was a rewrite rather than a fix. v1 switched between following and a scripted
 | IR sensors, left to right (seen from behind) | A0, A1, A2, A3, A4 | Board pin marked A5 goes to Uno A0 |
 | Left motor | D10, D11 | L298N OUT3 (red), OUT4 (black) |
 | Right motor | D6, D9 | L298N OUT2 (red), OUT1 (black) |
-| HC-SR04 Trig | D4 | `line_follower_v2/` only |
-| HC-SR04 Echo | D2 | Interrupt pin, `line_follower_v2/` only |
+| HC-SR04 Trig | D4 | Not used by v3 yet |
+| HC-SR04 Echo | D2 | Interrupt pin, not used by v3 yet |
 
 The [underside photo](docs/agv-underside.jpg) shows the sensor bar, drive wheels, and caster. [docs/agv-reference.md](docs/agv-reference.md) has the full wiring notes and test log.
 
 ## Project layout
 
 ```
-agv_line_follower/          v1 sketch (FSM + PD)
-line_follower_v2_working/   v2 baseline, physically tested
-line_follower_v2/           v2 + HC-SR04 obstacle bypass
+line_follower_v3/           working sketch, physically tested
 docs/
   agv-reference.md          wiring, track requirements, test log
   agv.jpg                   hardware photo
@@ -107,21 +103,22 @@ docs/
 ## Build & upload
 
 1. Install the Arduino IDE and add **QTRSensors** by Pololu from the Library Manager (tested with 4.0.0).
-2. Open `line_follower_v2_working/line_follower_v2_working.ino` (or `line_follower_v2/line_follower_v2.ino` for the obstacle bypass).
+2. Open `line_follower_v3/line_follower_v3.ino`.
 3. Select **Arduino Uno** and upload.
 4. Open Serial Monitor at **9600** baud. After reset, wait 2 s, sweep the sensor bar across the white line and the dark mat for 8 s at driving height, then set the car down centered on the line. It starts on its own.
 
 Telemetry prints every 250 ms:
 
 ```
-A0 A1 A2 A3 A4 | error | mode box [| cm]
+A0 A1 A2 A3 A4 | error | mode box boxesDone
 ```
 
-Sensor values are calibrated (white is low). `error` is -1 to +1, or `-` when the line is lost. `mode` is one letter (`W` waiting, `F` following, `C` coasting, `S` searching, `B` branching, `X` stopped, `E` finished, plus `H`/`T`/`A` for halt, turn out, and arc in the bypass build). `box` is the `BoxState` index, 0 to 3. The bypass build adds the last distance in cm.
+Sensor values are calibrated (white is low). `error` is -1 to +1, or `-` when the line is lost. `mode` is one letter (`W` waiting, `F` following, `C` coasting, `S` searching, `B` branching, `X` stopped, `E` finished). `box` is the `BoxState` index, 0 to 3. `boxesDone` counts the boxes passed.
 
 ## Status & boundaries
 
-- **Physically tested:** `line_follower_v2_working/` completes the full course: straights, tight curves, 90° turns, zigzags, the box junction, and the finish bar (see the demo video).
-- **Compiles, not physically tested:** the HC-SR04 obstacle bypass in `line_follower_v2/`. It was checked in a host simulator with no obstacle (same score as the baseline), but the simulator has no obstacle model, so the bypass itself is unverified.
+- **Physically tested:** `line_follower_v3/` completes the two-box course. It runs a little past the finish line, and its success rate over many runs is not measured yet.
+- The [demo video](https://youtu.be/9l_MDNHqrtk) shows the previous version on the earlier one-box course.
+- **In progress:** obstacle avoidance with the HC-SR04.
 - **Not implemented:** reversing out of a dead end.
-- Junction side and bypass side are compile-time constants (`junctionSide`, `avoidSide`), both set to right.
+- Junction side is a compile-time constant (`junctionSide`), set to right.
