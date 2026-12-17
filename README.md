@@ -34,7 +34,7 @@ The car follows a white line on a dark mat. The sensor bar sits about 5 cm ahead
 | `Stopped` | Search, coast, or branch timed out |
 | `Finished` | Finish bar crossed |
 
-A separate `BoxState` (`BeforeBox`, `EnteringBox`, `InBox`, `AfterBox`) tracks progress through the course. A wide line before the box is the box edge: the car crosses it and spins toward `junctionSide` (right). Inside the box, a patch at the outer sensor on that side is the exit branch, which triggers `Branching`. A wide line after the box is the finish bar.
+A separate `BoxState` (`BeforeBox`, `EnteringBox`, `InBox`, `AfterBox`) tracks progress through the course. A wide line before the box is the box edge: the car crosses it and spins toward `junctionSide` (right). Inside the box, a patch at the outer sensor on that side is the exit branch, which triggers `Branching`. A wide line after the box is the finish bar. v3 counts boxes: a wide line starts the next box until `boxCount` (2) boxes are done, and only then means the finish. If the car meets a box edge at an angle, v3 drives straight across it instead of following the wrong side.
 
 Zigzag vertices are the hard case. Near a sharp corner, the next leg often shows beside the current one as a second white patch. The firmware tracks which patch it is following, and the patch farther from it gives the turn side (`splitSide`). A wide reading shortly after a split is treated as the corner, not a bar (`cornerSplit`), so a corner seen from the side is not mistaken for the finish bar.
 
@@ -65,7 +65,8 @@ After `Stopped` or `Finished`, putting the car back centered on the line for 1 s
 
 | Folder | What it is |
 | :--- | :--- |
-| `line_follower_v2_working/` | v2 baseline. Completes the full course on the physical track (see the demo video). Frozen. |
+| `line_follower_v3/` | Current version: v2 baseline plus the box count, for the two-box track. Completes that course on the physical track. |
+| `line_follower_v2_working/` | v2 baseline. Completes the original one-box course on the physical track (see the demo video). Frozen. |
 | `line_follower_v2/` | v2 plus HC-SR04 obstacle bypass. Same line-following code; adds `Halting`, `TurningOut`, and `Arcing`. Compiles, not yet tested on the floor. |
 | `agv_line_follower/` | Earlier v1: thresholded position, unfiltered PD, `delay(10)` loop, and a 4-state FSM (`Follow`, `Advance`, `Pivot`, `Stopped`). Kept for reference. |
 
@@ -96,6 +97,7 @@ The [underside photo](docs/agv-underside.jpg) shows the sensor bar, drive wheels
 
 ```
 agv_line_follower/          v1 sketch (FSM + PD)
+line_follower_v3/           current version, two-box track, physically tested
 line_follower_v2_working/   v2 baseline, physically tested
 line_follower_v2/           v2 + HC-SR04 obstacle bypass
 docs/
@@ -107,21 +109,22 @@ docs/
 ## Build & upload
 
 1. Install the Arduino IDE and add **QTRSensors** by Pololu from the Library Manager (tested with 4.0.0).
-2. Open `line_follower_v2_working/line_follower_v2_working.ino` (or `line_follower_v2/line_follower_v2.ino` for the obstacle bypass).
+2. Open `line_follower_v3/line_follower_v3.ino` (or `line_follower_v2/line_follower_v2.ino` for the obstacle bypass).
 3. Select **Arduino Uno** and upload.
 4. Open Serial Monitor at **9600** baud. After reset, wait 2 s, sweep the sensor bar across the white line and the dark mat for 8 s at driving height, then set the car down centered on the line. It starts on its own.
 
 Telemetry prints every 250 ms:
 
 ```
-A0 A1 A2 A3 A4 | error | mode box [| cm]
+A0 A1 A2 A3 A4 | error | mode box [boxesDone] [| cm]
 ```
 
-Sensor values are calibrated (white is low). `error` is -1 to +1, or `-` when the line is lost. `mode` is one letter (`W` waiting, `F` following, `C` coasting, `S` searching, `B` branching, `X` stopped, `E` finished, plus `H`/`T`/`A` for halt, turn out, and arc in the bypass build). `box` is the `BoxState` index, 0 to 3. The bypass build adds the last distance in cm.
+Sensor values are calibrated (white is low). `error` is -1 to +1, or `-` when the line is lost. `mode` is one letter (`W` waiting, `F` following, `C` coasting, `S` searching, `B` branching, `X` stopped, `E` finished, plus `H`/`T`/`A` for halt, turn out, and arc in the bypass build). `box` is the `BoxState` index, 0 to 3. v3 adds the number of boxes done. The bypass build adds the last distance in cm.
 
 ## Status & boundaries
 
-- **Physically tested:** `line_follower_v2_working/` completes the full course: straights, tight curves, 90° turns, zigzags, the box junction, and the finish bar (see the demo video).
+- **Physically tested:** `line_follower_v3/` completes the two-box course. It runs a little past the finish line, and its success rate over many runs is not measured yet.
+- **Physically tested:** `line_follower_v2_working/` completes the one-box course: straights, tight curves, 90° turns, zigzags, the box junction, and the finish bar (see the demo video).
 - **Compiles, not physically tested:** the HC-SR04 obstacle bypass in `line_follower_v2/`. It was checked in a host simulator with no obstacle (same score as the baseline), but the simulator has no obstacle model, so the bypass itself is unverified.
 - **Not implemented:** reversing out of a dead end.
 - Junction side and bypass side are compile-time constants (`junctionSide`, `avoidSide`), both set to right.
