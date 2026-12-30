@@ -8,7 +8,7 @@ An Arduino Uno line follower that tracks a white line with a 5-sensor IR array a
 
 ## Context
 
-Team project for my Intelligent Robotics course, built with teammates from the Electrical Engineering Department (電機系). I was the only CSIE student in the group. I helped with hardware assembly and wiring, wrote the Arduino Uno firmware, and tuned the steering controller (`kp`, `kd`) until the post-turn wobble was gone. Front HC-SR04 obstacle avoidance is in progress.
+Team project for my Intelligent Robotics course, built with teammates from the Electrical Engineering Department (電機系). I was the only CSIE student in the group. I helped with hardware assembly and wiring, wrote the Arduino Uno firmware, and tuned the steering controller (`kp`, `kd`) until the post-turn wobble was gone. The latest sketch adds obstacle avoidance with a front HC-SR04.
 
 ## How it works
 
@@ -65,11 +65,12 @@ After `Stopped` or `Finished`, putting the car back centered on the line for 1 s
 
 | Folder | What it is |
 | :--- | :--- |
-| `line_follower_v3/` | The working version. Completes the two-box course on the physical track. |
+| `line_follower_obstacle/` | The latest version: v3 with faster settings, plus driving around boxes that stand on the line. Set for a one-box course (`boxCount` 1). |
+| `line_follower_v3/` | The version before obstacle avoidance. Completes the two-box course on the physical track. The settings in the table above are from this one. |
 
 The line following was rewritten once. The first version switched between following and a scripted advance-then-pivot at corners, and at sharp zigzag vertices it sometimes passed, sometimes U-turned, and sometimes stopped. The current design steers continuously and lets line loss drive recovery. v3 then added the box count. Earlier sketches are in the git history.
 
-**Obstacle avoidance (in progress).** The car will use a front HC-SR04 to stop before a box on the line, drive around it, and rejoin the line behind it. Early attempts did not work on the physical track, so this is not in the repo yet.
+**Obstacle avoidance.** `line_follower_obstacle/` uses a front HC-SR04 to stop before a box on the line, drive around it, and rejoin the line behind it. It needs two practice passes first so the car can learn its motor balance and speeds; the comment at the top of the sketch explains how.
 
 ## Hardware & pinout
 
@@ -85,15 +86,16 @@ The line following was rewritten once. The first version switched between follow
 | IR sensors, left to right (seen from behind) | A0, A1, A2, A3, A4 | Board pin marked A5 goes to Uno A0 |
 | Left motor | D10, D11 | L298N OUT3 (red), OUT4 (black) |
 | Right motor | D6, D9 | L298N OUT2 (red), OUT1 (black) |
-| HC-SR04 Trig | D4 | Not used by v3 yet |
-| HC-SR04 Echo | D2 | Interrupt pin, not used by v3 yet |
+| HC-SR04 Trig | D4 | Used by `line_follower_obstacle`, not by v3 |
+| HC-SR04 Echo | D2 | Interrupt pin, used by `line_follower_obstacle`, not by v3 |
 
 The [underside photo](docs/agv-underside.jpg) shows the sensor bar, drive wheels, and caster. [docs/agv-reference.md](docs/agv-reference.md) has the full wiring notes and test log.
 
 ## Project layout
 
 ```
-line_follower_v3/           working sketch, physically tested
+line_follower_obstacle/     latest sketch, with obstacle avoidance
+line_follower_v3/           version before obstacle avoidance
 docs/
   agv-reference.md          wiring, track requirements, test log
   agv.jpg                   hardware photo
@@ -103,7 +105,7 @@ docs/
 ## Build & upload
 
 1. Install the Arduino IDE and add **QTRSensors** by Pololu from the Library Manager (tested with 4.0.0).
-2. Open `line_follower_v3/line_follower_v3.ino`.
+2. Open `line_follower_obstacle/line_follower_obstacle.ino`.
 3. Select **Arduino Uno** and upload.
 4. Open Serial Monitor at **9600** baud. After reset, wait 2 s, sweep the sensor bar across the white line and the dark mat for 8 s at driving height, then set the car down centered on the line. It starts on its own.
 
@@ -119,6 +121,6 @@ Sensor values are calibrated (white is low). `error` is -1 to +1, or `-` when th
 
 - **Physically tested:** `line_follower_v3/` completes the two-box course. It runs a little past the finish line, and its success rate over many runs is not measured yet.
 - The [demo video](https://youtu.be/9l_MDNHqrtk) shows the previous version on the earlier one-box course.
-- **In progress:** obstacle avoidance with the HC-SR04.
+- **Reported working on the car:** `line_follower_obstacle/` (2026-12-30). Its success rate over many runs is not measured yet.
 - **Not implemented:** reversing out of a dead end.
 - Junction side is a compile-time constant (`junctionSide`), set to right.
